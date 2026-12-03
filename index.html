@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Processo seletivo</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101114;color:#f4f4f5;font:16px/1.55 system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+main{max-width:640px;margin:0 auto;padding:24px 16px}
+.card{background:#1b1d22;border-radius:14px;padding:24px}
+h1{font-size:22px;margin:0 0 12px}
+input,textarea{width:100%;background:#101114;color:inherit;border:1px solid #3a3d45;border-radius:8px;padding:12px;font:inherit;user-select:text;-webkit-user-select:text}
+textarea{min-height:200px}
+button{background:#4f7cff;color:#fff;border:0;border-radius:8px;padding:12px 22px;font:inherit;font-weight:600;cursor:pointer;margin-top:16px}
+button:disabled{opacity:.4;cursor:default}
+label.op{display:flex;gap:10px;border:1px solid #3a3d45;border-radius:8px;padding:12px;margin-top:10px;cursor:pointer}
+label.op input,label.ok input{width:auto}
+label.ok{display:flex;gap:10px;margin-top:14px}
+.topo{display:flex;justify-content:space-between;margin-bottom:10px;color:#a1a1aa}
+#relogio{font-weight:700;font-variant-numeric:tabular-nums;color:#f4f4f5}
+#relogio.fim{color:#ff6b6b}
+.empresa{color:#a1a1aa;margin-bottom:12px}
+</style>
+</head>
+<body>
+<main><div class="empresa" id="empresa"></div><div class="card" id="tela">Carregando…</div></main>
+<script>
+// Chave publicável: pode ficar na página; o banco só expõe as funções do teste
+const CONFIG = window.TESTE_CONFIG || { url: "https://oijkktravbrgashssrkt.supabase.co", key: "sb_publishable_s9G8IpM1p3px0pzZZAQ3OA_L52GJQwH", empresa: "My7 Assessoria" };
+
+const codigo = new URLSearchParams(location.search).get("c") || "";
+const CHAVE = "teste_sessao_" + codigo;
+const tela = document.getElementById("tela");
+let sessao = null, timer = null, saidas = 0, fora = false, atual = null;
+try { sessao = localStorage.getItem(CHAVE); } catch (e) {}
+document.getElementById("empresa").textContent = CONFIG.empresa;
+
+async function rpc(fn, args) {
+  const r = await fetch(CONFIG.url + "/rest/v1/rpc/" + fn, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: CONFIG.key },
+    body: JSON.stringify(args)
+  });
+  if (!r.ok) throw new Error("rede");
+  return r.json();
+}
+function el(tag, texto, props) {
+  const e = Object.assign(document.createElement(tag), props || {});
+  if (texto != null) e.textContent = texto;
+  return e;
+}
+function mostrar(...nos) { tela.replaceChildren(...nos); }
+function aviso(titulo, texto) { clearInterval(timer); atual = null; mostrar(el("h1", titulo), el("p", texto)); }
+function falha(acao) {
+  clearInterval(timer);
+  const b = el("button", "Tentar de novo", { onclick: acao });
+  mostrar(el("h1", "Sem conexão"), el("p", "O tempo continua contando no servidor."), b);
+}
+
+function parabens() {
+  const nome = el("input", null, { id: "nome", placeholder: "Seu nome completo", maxLength: 80 });
+  const b = el("button", "Continuar", { disabled: true, onclick: () => regras(nome.value.trim()) });
+  nome.oninput = () => b.disabled = nome.value.trim().length < 2;
+  mostrar(el("h1", "🎉 Parabéns por chegar até esta fase!"), el("p", "Como você se chama?"), nome, b);
+}
+function regras(nome) {
+  const ul = el("ul");
+  ["São 18 perguntas, no máximo 31 minutos. Faça de uma vez.",
+   "Cada pergunta tem seu próprio tempo. Quando acaba, o teste avança sozinho.",
+   "Não é possível voltar a uma pergunta.",
+   "Copiar e colar ficam bloqueados.",
+   "Saídas da tela do teste são registradas.",
+   "O link vale uma única vez, neste aparelho."].forEach(t => ul.append(el("li", t)));
+  const ok = el("input", null, { type: "checkbox", id: "ok" });
+  const lab = el("label", null, { className: "ok" });
+  lab.append(ok, el("span", "Concordo com o uso do meu nome e das minhas respostas somente neste processo seletivo. Os dados ficam em servidor nos Estados Unidos e serão apagados após 6 meses."));
+  const b = el("button", "Começar o teste", { disabled: true });
+  ok.onchange = () => b.disabled = !ok.checked;
+  b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const r = await rpc("t_start", { p_codigo: codigo, p_nome: nome, p_consentiu: true });
+      if (r.sessao) { sessao = r.sessao; try { localStorage.setItem(CHAVE, sessao); } catch (e) {} }
+      render(r);
+    } catch (e) { b.disabled = false; falha(iniciar); }
+  };
+  mostrar(el("h1", "Antes de começar"), ul, lab, b);
+}
+
+function render(r) {
+  clearInterval(timer);
+  if (r.estado === "fim") return aviso("Teste concluído ✅", "Obrigado! Suas respostas foram enviadas. Entraremos em contato.");
+  if (r.estado !== "pergunta") return aviso("Link indisponível", "Este link já foi usado ou não é válido. Fale com quem enviou o teste.");
+  atual = r; saidas = 0; fora = false;
+  const topo = el("div", null, { className: "topo" });
+  const relogio = el("span", "", { id: "relogio" });
+  topo.append(el("span", "Pergunta " + r.pos + " de " + r.total), relogio);
+  const b = el("button", "Confirmar e avançar", { id: "avancar", disabled: true });
+  let valor = () => null;
+  const corpo = el("div");
+  if (r.opcoes) {
+    let escolhida = null;
+    r.opcoes.forEach(o => {
+      const i = el("input", null, { type: "radio", name: "op", value: o.id });
+      const l = el("label", null, { className: "op" });
+      i.onchange = () => { escolhida = o.id; b.disabled = false; };
+      l.append(i, el("span", o.texto)); corpo.append(l);
+    });
+    valor = () => escolhida;
+  } else {
+    const t = el("textarea", null, { maxLength: 4000, autocomplete: "off", spellcheck: false, placeholder: "Escreva sua resposta" });
+    t.oninput = () => b.disabled = !t.value.trim();
+    corpo.append(t); valor = () => t.value.trim() || null;
+  }
+  let enviado = false;
+  const enviar = async () => {
+    if (enviado) return;
+    enviado = true; b.disabled = true; clearInterval(timer);
+    try {
+      render(await rpc("t_answer", { p_codigo: codigo, p_sessao: sessao, p_pos: r.pos, p_resposta: valor(), p_saidas: saidas }));
+    } catch (e) { falha(iniciar); }
+  };
+  b.onclick = enviar;
+  mostrar(topo, el("p", r.enunciado), corpo, b);
+  const limite = Date.now() + r.resta * 1000;
+  const tique = () => {
+    const s = Math.max(0, Math.ceil((limite - Date.now()) / 1000));
+    relogio.textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+    relogio.className = s <= 10 ? "fim" : "";
+    if (s === 0) enviar();
+  };
+  timer = setInterval(tique, 250); tique();
+}
+
+async function iniciar() {
+  if (!codigo) return render({ estado: "invalido" });
+  try {
+    const s = await rpc("t_status", { p_codigo: codigo });
+    if (s.estado === "novo") return parabens();
+    if (s.estado === "fim") return render(s);
+    if (s.estado === "andamento" && sessao) return render(await rpc("t_current", { p_codigo: codigo, p_sessao: sessao }));
+    render({ estado: "invalido" });
+  } catch (e) { falha(iniciar); }
+}
+
+["copy", "cut", "paste", "contextmenu", "drop", "dragstart"].forEach(n => document.addEventListener(n, e => e.preventDefault()));
+const saiu = () => { if (atual && !fora) { fora = true; saidas++; } };
+const voltou = () => { fora = false; };
+addEventListener("blur", saiu); addEventListener("focus", voltou);
+document.addEventListener("visibilitychange", () => document.hidden ? saiu() : voltou());
+iniciar();
+</script>
+</body>
+</html>
