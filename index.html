@@ -27,9 +27,10 @@ li::before{content:"";position:absolute;left:2px;top:19px;width:7px;height:13px;
 input,textarea{width:100%;background:#fff;color:#000;border:2px solid var(--linha);border-radius:4px;padding:14px;font:inherit;user-select:text;-webkit-user-select:text}
 textarea{min-height:230px;resize:vertical}
 input:focus,textarea:focus{border-color:#000;outline:3px solid var(--verde);outline-offset:1px}
-button{background:#000;color:#fff;border:0;border-bottom:4px solid var(--verde);border-radius:4px;padding:13px 30px 11px;font:800 22px/1.1 "Barlow Condensed",sans-serif;cursor:pointer;margin-top:24px}
-button:hover:enabled{background:var(--verde-esc)}
-button:focus-visible{outline:3px solid var(--verde);outline-offset:3px}
+a.botao{display:inline-block;text-decoration:none}
+a.botao,button{background:#000;color:#fff;border:0;border-bottom:4px solid var(--verde);border-radius:4px;padding:13px 30px 11px;font:800 22px/1.1 "Barlow Condensed",sans-serif;cursor:pointer;margin-top:24px}
+a.botao:hover,button:hover:enabled{background:var(--verde-esc)}
+a.botao:focus-visible,button:focus-visible{outline:3px solid var(--verde);outline-offset:3px}
 button:disabled{background:#c4cac2;border-color:#c4cac2;color:#4d544d;cursor:default}
 .ops{counter-reset:op;margin-top:24px}
 label.op{counter-increment:op;display:flex;gap:14px;align-items:center;background:#fff;border:2px solid var(--linha);border-radius:4px;padding:12px 14px;margin-top:10px;cursor:pointer;position:relative}
@@ -57,11 +58,13 @@ label.ok input{width:22px;height:22px;flex:none;accent-color:var(--verde)}
 // Chave publicável: pode ficar na página; o banco só expõe as funções do teste
 const CONFIG = window.TESTE_CONFIG || { url: "https://oijkktravbrgashssrkt.supabase.co", key: "sb_publishable_s9G8IpM1p3px0pzZZAQ3OA_L52GJQwH", empresa: "My7 Assessoria" };
 
-const codigo = new URLSearchParams(location.search).get("c") || "";
-const CHAVE = "teste_sessao_" + codigo;
+const link = new URLSearchParams(location.search).get("c") || "";
+const TENTATIVA = "teste_tentativa_" + link;
+let codigo = link, geral = false;
+try { codigo = localStorage.getItem(TENTATIVA) || link; } catch (e) {}
 const tela = document.getElementById("tela");
 let sessao = null, timer = null, saidas = 0, fora = false, atual = null;
-try { sessao = localStorage.getItem(CHAVE); } catch (e) {}
+try { sessao = localStorage.getItem("teste_sessao_" + codigo); } catch (e) {}
 document.getElementById("empresa").textContent = CONFIG.empresa;
 
 async function rpc(fn, args) {
@@ -99,7 +102,7 @@ function regras(nome) {
    "Não é possível voltar a uma pergunta.",
    "Copiar e colar ficam bloqueados.",
    "Saídas da tela do teste são registradas.",
-   "O link vale uma única vez, neste aparelho."].forEach(t => ul.append(el("li", t)));
+   geral ? "Faça do início ao fim neste mesmo aparelho." : "O link vale uma única vez, neste aparelho."].forEach(t => ul.append(el("li", t)));
   const ok = el("input", null, { type: "checkbox", id: "ok" });
   const lab = el("label", null, { className: "ok" });
   lab.append(ok, el("span", "Concordo com o uso do meu nome e das minhas respostas somente neste processo seletivo. Os dados ficam em servidor nos Estados Unidos e serão apagados após 6 meses."));
@@ -109,16 +112,26 @@ function regras(nome) {
     b.disabled = true;
     try {
       const r = await rpc("t_start", { p_codigo: codigo, p_nome: nome, p_consentiu: true });
-      if (r.sessao) { sessao = r.sessao; try { localStorage.setItem(CHAVE, sessao); } catch (e) {} }
+      if (r.sessao) {
+        sessao = r.sessao; codigo = r.codigo || codigo;
+        try { localStorage.setItem("teste_sessao_" + codigo, sessao); localStorage.setItem(TENTATIVA, codigo); } catch (e) {}
+      }
       render(r);
     } catch (e) { b.disabled = false; falha(iniciar); }
   };
   mostrar(el("h1", "Antes de começar"), ul, lab, b);
 }
 
+function concluido(r) {
+  aviso("Teste concluído", "Obrigado! Suas respostas foram enviadas. Toque no botão abaixo para avisar que você terminou.");
+  if (!r.whats) return;
+  const texto = "Oi, Taynara! Aqui é " + (r.nome || "") + ". Finalizei o teste da My7.";
+  tela.append(el("a", "Avisar finalização", { className: "botao", target: "_blank", rel: "noopener",
+    href: "https://wa.me/" + r.whats + "?text=" + encodeURIComponent(texto) }));
+}
 function render(r) {
   clearInterval(timer);
-  if (r.estado === "fim") return aviso("Teste concluído", "Obrigado! Suas respostas foram enviadas. Entraremos em contato.");
+  if (r.estado === "fim") return concluido(r);
   if (r.estado !== "pergunta") return aviso("Link indisponível", "Este link já foi usado ou não é válido. Fale com quem enviou o teste.");
   atual = r; saidas = 0; fora = false;
   const topo = el("div", null, { className: "topo" });
@@ -169,6 +182,7 @@ async function iniciar() {
   if (!codigo) return render({ estado: "invalido" });
   try {
     const s = await rpc("t_status", { p_codigo: codigo });
+    geral = !!s.geral;
     if (s.estado === "novo") return parabens();
     if (s.estado === "fim") return render(s);
     if (s.estado === "andamento" && sessao) return render(await rpc("t_current", { p_codigo: codigo, p_sessao: sessao }));
